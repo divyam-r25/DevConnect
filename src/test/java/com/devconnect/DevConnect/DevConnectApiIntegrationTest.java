@@ -117,6 +117,102 @@ class DevConnectApiIntegrationTest {
         // Unknown ID returns 404 Not Found
         mockMvc.perform(get("/api/v1/developers/999"))
                 .andExpect(status().isNotFound());
+
+        // Search with blank skill or missing skill returns 400 Bad Request
+        mockMvc.perform(get("/api/v1/developers/search").param("skill", "  "))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/developers/search"))
+                .andExpect(status().isBadRequest());
+
+        // Delete developer removes record and subsequent GET returns 404
+        mockMvc.perform(delete("/api/v1/developers/1"))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/v1/developers/1"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void developerPatchAndSearchFilters_handleExplicitNullsEmptyCollectionsAndConflicts() throws Exception {
+        mockMvc.perform(post("/api/v1/developers")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "Alice",
+                                  "email": "alice@devconnect.io",
+                                  "phoneNumber": "+919876543210",
+                                  "bio": "Backend Engineer",
+                                  "city": "Bengaluru",
+                                  "yearsOfExperience": 4.0,
+                                  "gitHubUrl": "alice-dev",
+                                  "linkedInUrl": "https://linkedin.com/in/alice",
+                                  "skills": ["Java", "Spring Boot"]
+                                }
+                                """))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post("/api/v1/developers")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "Bob",
+                                  "email": "bob@devconnect.io",
+                                  "phoneNumber": "+919876543211",
+                                  "bio": "Platform Engineer",
+                                  "city": "Pune",
+                                  "skills": ["Java", "Docker"]
+                                }
+                                """))
+                .andExpect(status().isCreated());
+
+        // Search by skill + name + count
+        mockMvc.perform(get("/api/v1/developers/search")
+                        .param("skill", "Java")
+                        .param("name", "ali"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].name").value("Alice"));
+
+        mockMvc.perform(get("/api/v1/developers/search")
+                        .param("skill", "Java")
+                        .param("count", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)));
+
+        // Explicit nulls in PATCH leave existing values unchanged; empty skills [] clears skills
+        mockMvc.perform(patch("/api/v1/developers/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": null,
+                                  "city": null,
+                                  "skills": []
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("Alice"))
+                .andExpect(jsonPath("$.city").value("Bengaluru"))
+                .andExpect(jsonPath("$.skills", hasSize(0)));
+
+        // PATCH conflict when changing email to Bob's email returns 409
+        mockMvc.perform(patch("/api/v1/developers/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "email": "bob@devconnect.io"
+                                }
+                                """))
+                .andExpect(status().isConflict());
+
+        // PATCH blank required field returns 400
+        mockMvc.perform(patch("/api/v1/developers/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "   "
+                                }
+                                """))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
@@ -184,6 +280,22 @@ class DevConnectApiIntegrationTest {
                                 """))
                 .andExpect(status().isConflict());
 
+        // List all projects and filter by ?developerId=
+        mockMvc.perform(get("/api/v1/projects"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)));
+
+        mockMvc.perform(get("/api/v1/projects").param("developerId", "2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].projectId").value(1));
+
+        // Get project by ID
+        mockMvc.perform(get("/api/v1/projects/1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("DevConnect Platform"))
+                .andExpect(jsonPath("$.ownerId").value(1));
+
         // Projects by developer ID works for both owner (1) and member (2)
         mockMvc.perform(get("/api/v1/projects/developer/1"))
                 .andExpect(status().isOk())
@@ -199,7 +311,19 @@ class DevConnectApiIntegrationTest {
         mockMvc.perform(get("/api/v1/projects/developer/999"))
                 .andExpect(status().isNotFound());
 
-        // Project skill-based search (matching & non-matching)
+        // Creating project with unknown owner or member returns 404 Not Found
+        mockMvc.perform(post("/api/v1/projects")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "title": "Orphan Project",
+                                  "description": "Missing owner",
+                                  "ownerId": 999
+                                }
+                                """))
+                .andExpect(status().isNotFound());
+
+        // Project skill-based search (matching & non-matching & missing param)
         mockMvc.perform(get("/api/v1/projects/search").param("skill", "postgresql"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(1)));
@@ -208,16 +332,21 @@ class DevConnectApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(0)));
 
+        mockMvc.perform(get("/api/v1/projects/search"))
+                .andExpect(status().isBadRequest());
+
         // Partial update (PATCH) keeps existing description, owner, skills, members
         mockMvc.perform(patch("/api/v1/projects/1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
-                                  "status": "COMPLETED"
+                                  "status": "COMPLETED",
+                                  "title": null
                                 }
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.title").value("DevConnect Platform"))
                 .andExpect(jsonPath("$.description").value("Developer networking backend"))
                 .andExpect(jsonPath("$.skills", hasSize(2)))
                 .andExpect(jsonPath("$.members", hasSize(1)));
@@ -233,6 +362,7 @@ class DevConnectApiIntegrationTest {
                                   "ownerId": 1,
                                   "skills": ["Java"],
                                   "members": [
+                                    { "developerId": 1, "memberRole": "OWNER" },
                                     { "developerId": 2, "memberRole": "ADMIN" }
                                   ]
                                 }
@@ -240,17 +370,69 @@ class DevConnectApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.title").value("DevConnect v2"))
                 .andExpect(jsonPath("$.skills", hasSize(1)))
-                .andExpect(jsonPath("$.members[0].memberRole").value("ADMIN"));
+                .andExpect(jsonPath("$.members", hasSize(2)))
+                .andExpect(jsonPath("$.members[1].memberRole").value("ADMIN"));
+
+        // Developer 1 is both owner and member, yet appears only once in projects-by-developer
+        mockMvc.perform(get("/api/v1/projects/developer/1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)));
 
         // Developer 1 now reports ownedProjectIds = [1]
         mockMvc.perform(get("/api/v1/developers/1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.ownedProjectIds[0]").value(1));
 
+        // Delete member developer (2) removes their membership without deleting project 1
+        mockMvc.perform(delete("/api/v1/developers/2"))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/v1/projects/1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.members", hasSize(1)))
+                .andExpect(jsonPath("$.members[0].developerId").value(1));
+
         // Delete project
         mockMvc.perform(delete("/api/v1/projects/1"))
                 .andExpect(status().isNoContent());
 
+        mockMvc.perform(get("/api/v1/projects/1"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void deletingProjectOwnerWhoIsAlsoMember_cascadesCleanly() throws Exception {
+        mockMvc.perform(post("/api/v1/developers")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "Solo Owner",
+                                  "email": "solo@devconnect.io",
+                                  "phoneNumber": "+913333333333",
+                                  "bio": "Owner and member"
+                                }
+                                """))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post("/api/v1/projects")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "title": "Solo Project",
+                                  "description": "Owned and joined by same dev",
+                                  "ownerId": 1,
+                                  "members": [
+                                    { "developerId": 1, "memberRole": "OWNER" }
+                                  ]
+                                }
+                                """))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(delete("/api/v1/developers/1"))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/v1/developers/1"))
+                .andExpect(status().isNotFound());
         mockMvc.perform(get("/api/v1/projects/1"))
                 .andExpect(status().isNotFound());
     }

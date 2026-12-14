@@ -90,8 +90,9 @@ Complete Spring Boot + JPA/PostgreSQL implementation of the **Developer** and **
 
 ## Verification Checklist
 - Automated integration tests in `DevConnectApiIntegrationTest` verify:
-  - Developer & Project create, list all, retrieve by ID, full `PUT`, partial `PATCH` (confirming untouched fields remain unchanged), and delete.
-  - Skill-based search on both modules with matching and non-matching skills without duplicates.
-  - Projects-by-developer lookup across both `owner` and `members` relationships without duplicates.
+  - Developer & Project create, list all, retrieve by ID, full `PUT`, partial `PATCH` (confirming omitted fields and explicit `null` values stay unchanged while `[]` clears collections), and `DELETE` (including cascading deletes for project members and owned projects).
+  - Skill-based search on both modules (including `name` and `count` filters on developers) with matching, non-matching, and blank/missing `skill` query parameter handling without duplicate results.
+  - Projects-by-developer lookup across both `owner` and `members` relationships (including `/api/v1/projects?developerId=` and `/api/v1/projects/developer/{developerId}`) without duplicates even when a developer is both owner and member.
   - `404 Not Found` on unknown IDs and `409 Conflict` on duplicate email/phone/linkedIn/github or duplicate `(title, ownerId)`.
-- Postman collection included in `DevConnect_GroupB.postman_collection.json`.
+- Postman collection included in `DevConnect_GroupB.postman_collection.json` (ordered sequentially across `01 - Developers`, `02 - Projects`, and `03 - Cleanup (Deletes)`).
+- No incomplete work.
